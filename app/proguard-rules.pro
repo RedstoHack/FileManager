@@ -1,0 +1,11 @@
+-dontwarn **
+-keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod
+-keep class com.jcraft.jsch.** { *; }
+-keep class jcifs.** { *; }
+-keep class org.bouncycastle.** { *; }
+-keep class org.apache.commons.net.** { *; }
+-keep class org.slf4j.** { *; }
+-keep class org.apache.commons.compress.** { *; }
+-keep class net.lingala.zip4j.** { *; }
+-keep class com.github.junrar.** { *; }
+-keep class org.tukaani.xz.** { *; }
