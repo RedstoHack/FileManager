@@ -11,8 +11,9 @@ import java.io.OutputStream
 class AccessDenied(val path: String) : IOException("Cannot read: $path")
 
 private val ROOT_DIRS = listOf(
-    "system", "system_ext", "vendor", "product", "odm", "apex", "etc", "storage", "mnt",
-    "sdcard", "data", "cache", "oem", "metadata", "proc", "sys", "dev",
+    "system", "system_ext", "vendor", "product", "odm", "vendor_dlkm", "odm_dlkm", "system_dlkm", "apex", "etc",
+    "bin", "lib", "mnt", "storage", "sdcard", "data", "cache", "oem", "metadata", "proc", "sys", "dev",
+    "config", "acct", "linkerconfig", "mi_ext", "my_product", "my_region", "my_stock",
 )
 
 class LocalFs(override val readOnly: Boolean = false) : FsProvider {
@@ -22,31 +23,37 @@ class LocalFs(override val readOnly: Boolean = false) : FsProvider {
         if (readOnly) throw IOException("Read-only")
     }
 
-    override fun list(path: String): List<FileItem> {
-        var items: List<FileItem>? = File(path).listFiles()?.map { f ->
+    private fun listViaFileApi(path: String): List<FileItem>? =
+        File(path).listFiles()?.map { f ->
             val dir = f.isDirectory
             FileItem(f.name, f.absolutePath, dir, if (dir) 0L else f.length(), f.lastModified(), denied = dir && !f.canRead())
         }
-        if (items == null) {
-            // Some ROMs refuse File.listFiles() but still allow the app shell to run `ls`.
-            items = try {
-                val r = RootShell.exec("ls -lA ${RootShell.q(path)}", asRoot = false)
-                LsParser.parse(path, r.out)
-                    .map { if (it.isLink) it.copy(isDir = File(it.path).isDirectory) else it }
-                    .takeIf { it.isNotEmpty() }
-            } catch (e: Exception) {
-                null
-            }
+
+    /** Some ROMs refuse File.listFiles() but still allow the app shell to run `ls`. */
+    private fun listViaShell(path: String): List<FileItem>? = try {
+        val r = RootShell.exec("ls -lA ${RootShell.q(path)}", asRoot = false)
+        LsParser.parse(path, r.out)
+            .map { if (it.isLink) it.copy(isDir = File(it.path).isDirectory) else it }
+            .takeIf { it.isNotEmpty() }
+    } catch (e: Exception) {
+        null
+    }
+
+    override fun list(path: String): List<FileItem> {
+        val found = listViaFileApi(path) ?: listViaShell(path)
+        if (path != "/") return found ?: throw AccessDenied(path)
+
+        // The root "/" is often not listable for normal apps (SELinux). File managers that "open the root folder"
+        // without root therefore probe the well-known top-level folders one by one - so do we.
+        val base = found ?: emptyList()
+        val have = base.map { it.name }.toSet()
+        val extra = ROOT_DIRS.filter { it !in have }.mapNotNull { name ->
+            val f = File("/$name")
+            if (f.isDirectory && f.canRead()) FileItem(name, "/$name", true, 0L, f.lastModified()) else null
         }
-        if (items == null) throw AccessDenied(path)
-        if (path == "/") {
-            // Show the well-known top-level folders even if the ROM hides them from the listing.
-            val have = items.map { it.name }.toSet()
-            val extra = ROOT_DIRS.filter { it !in have && File("/$it").isDirectory }
-                .map { FileItem(it, "/$it", true, 0L, 0L) }
-            items = items + extra
-        }
-        return items
+        val merged = base + extra
+        if (merged.isEmpty()) throw AccessDenied(path)
+        return merged
     }
 
     override fun mkdir(path: String) {
